@@ -57,6 +57,18 @@
     .filter-tab.on { background: #EEF2FF; color: #5B5FE5; }
     .filter-tab:not(.on) { color: #6B7280; }
     .filter-tab:not(.on):hover { background: #F3F4F6; }
+
+    /* Global filter bar */
+    .risk-chip { border-radius: 999px; transition: all 0.14s; border-width: 1px; border-style: solid; white-space: nowrap; font-size: 11px; font-weight: 500; padding: 3px 10px; cursor: pointer; }
+    .risk-chip-off  { border-color: #E5E7EB; color: #9CA3AF; background: white; }
+    .risk-chip-off:hover { border-color: #D1D5DB; color: #6B7280; }
+    .risk-chip-high  { border-color: #FCA5A5; color: #DC2626; background: #FEF2F2; }
+    .risk-chip-medium{ border-color: #FCD34D; color: #B45309; background: #FFFBEB; }
+    .risk-chip-low   { border-color: #6EE7B7; color: #059669; background: #ECFDF5; }
+    #gkwInput { background: #F9FAFB; }
+    #gkwInput:focus { background: #EEF2FF; }
+    #filterBar { transition: box-shadow 0.15s; }
+    #filterBar.has-filters { box-shadow: 0 0 0 2px #EEF2FF; border-color: #C7D2FE; }
   </style>
 </head>
 <body class="h-screen overflow-hidden bg-gray-50 flex">
@@ -200,6 +212,57 @@
       </div>
     </div>
 
+    <!-- ========== Global filter bar ========== -->
+    <div id="filterBar" class="bg-white rounded-xl border border-gray-100 px-4 py-2.5 flex items-center gap-2.5 flex-wrap">
+      <span class="text-[10px] font-semibold text-gray-300 uppercase tracking-widest flex-shrink-0 pr-0.5">筛选</span>
+
+      <!-- Risk chips -->
+      <div class="flex items-center gap-1 flex-shrink-0">
+        <button id="chip-high"   onclick="toggleRisk('high')"   class="risk-chip risk-chip-off">高风险</button>
+        <button id="chip-medium" onclick="toggleRisk('medium')" class="risk-chip risk-chip-off">中风险</button>
+        <button id="chip-low"    onclick="toggleRisk('low')"    class="risk-chip risk-chip-off">低风险</button>
+      </div>
+
+      <div class="w-px h-3.5 bg-gray-200 flex-shrink-0"></div>
+
+      <!-- Time range -->
+      <select id="timeRangeSelect" onchange="setTimeRange(this.value)"
+        class="text-xs border border-gray-200 rounded-lg px-2.5 py-1 outline-none focus:border-indigo-300 focus:ring-2 focus:ring-indigo-100 text-gray-500 bg-white flex-shrink-0 transition-all">
+        <option value="">全部时间</option>
+        <option value="today">今天</option>
+        <option value="7d">近 7 天</option>
+        <option value="30d">近 30 天</option>
+        <option value="custom">自定义…</option>
+      </select>
+
+      <div class="w-px h-3.5 bg-gray-200 flex-shrink-0"></div>
+
+      <!-- Keyword search -->
+      <div class="relative flex-1 min-w-[200px] max-w-sm">
+        <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-300 pointer-events-none" width="12" height="12" viewBox="0 0 12 12" fill="none">
+          <circle cx="5" cy="5" r="3.5" stroke="currentColor" stroke-width="1.2"/>
+          <path d="M8 8L10.5 10.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+        </svg>
+        <input id="gkwInput" type="text" placeholder="搜索话题、品牌或关键词…" oninput="setGlobalKw(this.value)"
+          class="w-full pl-7 pr-3 py-1 text-xs border border-transparent rounded-lg outline-none focus:border-indigo-200 focus:ring-2 focus:ring-indigo-100 text-gray-700 placeholder-gray-300 transition-all">
+      </div>
+
+      <!-- Spacer -->
+      <div class="flex-1"></div>
+
+      <!-- Active filter badge -->
+      <span id="filterBadge" class="hidden text-[10px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full flex-shrink-0"></span>
+
+      <!-- Reset button -->
+      <button id="resetBtn" onclick="resetFilters()" class="hidden items-center gap-1 text-xs text-gray-400 hover:text-indigo-600 px-2.5 py-1 rounded-lg hover:bg-indigo-50 transition-colors flex-shrink-0">
+        <svg width="11" height="11" viewBox="0 0 11 11" fill="none">
+          <path d="M9.5 5.5A4 4 0 0 1 2.2 8.2M1.5 5.5A4 4 0 0 1 8.8 2.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+          <path d="M8 1.5v2h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        重置筛选
+      </button>
+    </div>
+
     <!-- Trend chart -->
     <div class="bg-white rounded-xl border border-gray-100 px-5 py-4">
       <div class="flex items-center justify-between mb-3">
@@ -313,7 +376,8 @@ const ALERTS = [
 ];
 
 // ========== STATE ==========
-const S = { tab:'all', search:'', platform:'', selectedId:null, drawerChart:null };
+const S = { tab:'all', search:'', platform:'', selectedId:null, drawerChart:null,
+            riskSet: new Set(), timeRange:'', globalKw:'' };
 
 // ========== CONFIGS ==========
 function riskCfg(r) {
@@ -342,13 +406,90 @@ function platformCfg(p) {
 // ========== FILTER ==========
 function filtered() {
   return ALERTS.filter(a => {
-    if (S.tab === 'high' && a.risk !== 'high') return false;
-    if (S.tab === 'medium' && a.risk !== 'medium') return false;
-    if (S.tab === 'low' && a.risk !== 'low') return false;
+    // Tab filter (overridden by chip multi-select when any chip is active)
+    if (S.riskSet.size === 0) {
+      if (S.tab === 'high'   && a.risk !== 'high')   return false;
+      if (S.tab === 'medium' && a.risk !== 'medium') return false;
+      if (S.tab === 'low'    && a.risk !== 'low')    return false;
+    } else {
+      if (!S.riskSet.has(a.risk)) return false;
+    }
+    // Platform filter (table-level)
     if (S.platform && a.platform !== S.platform) return false;
+    // Table-level search
     if (S.search && !a.topic.includes(S.search) && !a.brand.includes(S.search)) return false;
+    // Global keyword (also matches keywords array)
+    if (S.globalKw) {
+      const q = S.globalKw;
+      const hit = a.topic.includes(q) || a.brand.includes(q) || a.keywords.some(k => k.includes(q));
+      if (!hit) return false;
+    }
+    // Time range
+    if (S.timeRange === 'today' && !a.time.startsWith('今天')) return false;
+    if (S.timeRange === '7d'    && !a.time.startsWith('今天') && !a.time.startsWith('昨天')) return false;
+    // '30d' and '' show all
     return true;
   });
+}
+
+// ========== GLOBAL FILTER BAR ==========
+function toggleRisk(r) {
+  if (S.riskSet.has(r)) S.riskSet.delete(r); else S.riskSet.add(r);
+  syncFilterBar();
+  renderTable();
+}
+function setTimeRange(v) {
+  if (v === 'custom') {
+    showToast('自定义时间范围开发中，敬请期待', 'info');
+    document.getElementById('timeRangeSelect').value = S.timeRange;
+    return;
+  }
+  S.timeRange = v;
+  syncFilterBar();
+  renderTable();
+}
+function setGlobalKw(v) {
+  S.globalKw = v.trim();
+  syncFilterBar();
+  renderTable();
+}
+function resetFilters() {
+  S.riskSet.clear(); S.timeRange = ''; S.globalKw = '';
+  document.getElementById('gkwInput').value = '';
+  document.getElementById('timeRangeSelect').value = '';
+  syncFilterBar();
+  renderTable();
+  showToast('筛选条件已重置', 'info');
+}
+function syncFilterBar() {
+  // Chip appearance
+  const chipCls = {
+    high:   { on:'risk-chip-high',   off:'risk-chip-off' },
+    medium: { on:'risk-chip-medium', off:'risk-chip-off' },
+    low:    { on:'risk-chip-low',    off:'risk-chip-off' },
+  };
+  ['high','medium','low'].forEach(r => {
+    const btn = document.getElementById('chip-' + r);
+    if (!btn) return;
+    btn.className = 'risk-chip ' + (S.riskSet.has(r) ? chipCls[r].on : chipCls[r].off);
+  });
+  // Count active filters
+  let n = S.riskSet.size + (S.timeRange ? 1 : 0) + (S.globalKw ? 1 : 0);
+  const badge = document.getElementById('filterBadge');
+  const resetBtn = document.getElementById('resetBtn');
+  const bar = document.getElementById('filterBar');
+  if (n > 0) {
+    badge.textContent = n + ' 个筛选';
+    badge.classList.remove('hidden');
+    resetBtn.classList.remove('hidden');
+    resetBtn.classList.add('flex');
+    bar.classList.add('has-filters');
+  } else {
+    badge.classList.add('hidden');
+    resetBtn.classList.add('hidden');
+    resetBtn.classList.remove('flex');
+    bar.classList.remove('has-filters');
+  }
 }
 
 // ========== RENDER TABLE ==========
