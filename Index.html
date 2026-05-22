@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>热搜预警 · 舆情中台</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: { primary: '#5B5FE5' }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    *, *::before, *::after { font-family: 'Inter', system-ui, sans-serif; }
+
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #E5E7EB; border-radius: 2px; }
+
+    /* Sidebar nav item */
+    .nav-item { display:flex; align-items:center; gap:10px; padding:7px 12px; border-radius:8px; font-size:13px; color:#6B7280; cursor:pointer; transition:background .12s,color .12s; }
+    .nav-item:hover { background:#F3F4F6; color:#111827; }
+    .nav-item.active { background:#EEEFFE; color:#5B5FE5; font-weight:500; }
+
+    /* Filter tabs */
+    .ftab { padding:5px 12px; border-radius:7px; font-size:12px; font-weight:500; color:#6B7280; cursor:pointer; transition:background .1s,color .1s; white-space:nowrap; }
+    .ftab:hover { background:#F3F4F6; }
+    .ftab.active { background:#EEEFFE; color:#5B5FE5; }
+
+    /* Risk badges */
+    .badge-HIGH  { background:#FEF2F2; color:#DC2626; border:1px solid #FECACA; }
+    .badge-MEDIUM{ background:#FFFBEB; color:#D97706; border:1px solid #FDE68A; }
+    .badge-LOW   { background:#F0FDF4; color:#16A34A; border:1px solid #BBF7D0; }
+
+    /* Status badges */
+    .status-PENDING     { background:#F3F4F6; color:#6B7280; }
+    .status-IN_PROGRESS { background:#EEEFFE; color:#5B5FE5; }
+    .status-RESOLVED    { background:#F0FDF4; color:#16A34A; }
+    .status-IGNORED     { background:#F3F4F6; color:#9CA3AF; }
+
+    /* Alert row */
+    .alert-row { transition:background .1s; cursor:pointer; border-bottom:1px solid #F9FAFB; }
+    .alert-row:hover { background:#FAFAFA; }
+    .alert-row.is-selected { background:#F5F5FF; }
+
+    /* Detail panel slide-in */
+    #detailPanel { transform:translateX(100%); transition:transform .24s cubic-bezier(.4,0,.2,1); }
+    #detailPanel.open { transform:translateX(0); }
+
+    /* Modal */
+    #transferModal { display:none; }
+    #transferModal.open { display:flex; }
+
+    /* Toast */
+    .toast-card { transform:translateX(110%); transition:transform .3s cubic-bezier(.4,0,.2,1); }
+    .toast-card.show { transform:translateX(0); }
+
+    /* Bottom snack */
+    .snack { opacity:0; transform:translateY(8px); transition:all .25s; pointer-events:none; }
+    .snack.show { opacity:1; transform:translateY(0); pointer-events:all; }
+
+    /* Assignee option */
+    .assignee-opt { border:1.5px solid #E5E7EB; border-radius:12px; padding:10px 12px; cursor:pointer; display:flex; align-items:center; gap:10px; transition:border-color .15s, background .15s; }
+    .assignee-opt:hover { border-color:#A5B4FC; background:#F5F5FF; }
+    .assignee-opt.chosen { border-color:#5B5FE5; background:#F0F0FF; }
+
+    /* Dot pulse */
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+    .dot-pulse { animation: pulse 1.8s ease-in-out infinite; }
+
+    /* Risk dot */
+    .dot-HIGH   { background:#F87171; }
+    .dot-MEDIUM { background:#FBBF24; }
+    .dot-LOW    { background:#34D399; }
+  </style>
+</head>
+<body class="bg-[#F7F7FB] text-gray-900 antialiased overflow-hidden h-screen flex">
+
+<!-- ═══════════════════════════════════════════
+     HIGH-RISK TOAST (top-right)
+════════════════════════════════════════════ -->
+<div id="riskToast" class="toast-card fixed top-5 right-5 z-[60] w-76 bg-white rounded-2xl shadow-2xl border border-red-100 p-4" style="width:300px">
+  <div class="flex items-start gap-3">
+    <div class="w-8 h-8 rounded-xl bg-red-50 flex items-center justify-center flex-shrink-0 dot-pulse">
+      <svg class="w-4 h-4 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"
+          d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+      </svg>
+    </div>
+    <div class="flex-1 min-w-0">
+      <div class="flex items-center justify-between mb-0.5">
+        <span class="text-[10px] font-bold text-red-500 tracking-widest uppercase">高风险预警</span>
+        <button onclick="document.getElementById('riskToast').classList.remove('show')" class="text-gray-300 hover:text-gray-500 ml-2 flex-shrink-0">
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="text-sm font-semibold text-gray-900 leading-snug">#瑞幸咖啡新品疑似过期原料#</p>
+      <p class="text-xs text-gray-400 mt-0.5">微博热搜 <strong class="text-red-500">#3</strong> · 刚刚发现</p>
+      <button onclick="document.getElementById('riskToast').classList.remove('show'); selectAlert('ALT-001')"
+        class="mt-2.5 w-full text-xs font-semibold text-white bg-red-500 hover:bg-red-600 rounded-lg py-1.5 transition-colors">
+        立即查看
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
+     LAYOUT: SIDEBAR + MAIN
+════════════════════════════════════════════ -->
+<div class="flex w-full h-full overflow-hidden">
+
+  <!-- ─── SIDEBAR ─── -->
+  <aside class="w-[220px] flex-shrink-0 bg-white border-r border-gray-100 flex flex-col">
+    <!-- Logo -->
+    <div class="h-[56px] flex items-center px-5 border-b border-gray-100 flex-shrink-0">
+      <div class="flex items-center gap-2.5">
+        <div class="w-7 h-7 rounded-lg flex items-center justify-center" style="background:#5B5FE5">
+          <svg class="w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/>
+          </svg>
+        </div>
+        <span class="text-[13px] font-semibold text-gray-900 tracking-tight">舆情中台</span>
+      </div>
+    </div>
+
+    <!-- Nav -->
+    <nav class="flex-1 p-3 space-y-0.5 overflow-y-auto">
+      <p class="text-[10px] font-semibold text-gray-400 uppercase tracking-widest px-3 pt-2 pb-1.5">监控</p>
+
+      <div class="nav-item">
+        <svg class="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+            d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z"/>
+        </svg>
+        总览
+      </div>
+
+      <div class="nav-item active">
+        <svg class="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+            d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
+        </svg>
+        热搜预警
+        <span class="ml-auto bg-red-100 text-red-600 text-[10px] font-bold px-1.5 py-0.5 rounded-full">5</span>
+      </div>
+
+      <div class="nav-item">
+        <svg class="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+            d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-5 5a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/>
+        </svg>
+        关键词管理
+      </div>
+
+      <div class="nav-item">
+        <svg class="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+        </svg>
+        舆情报告
+      </div>
+
+      <p class="text-[10px] font-semibold text-gray-400 uppercase tracking-widest px-3 pt-4 pb-1.5">管理</p>
+
+      <div class="nav-item">
+        <svg class="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+            d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+        </svg>
+        团队成员
+      </div>
+
+      <div class="nav-item">
+        <svg class="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+            d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+        </svg>
+        通知偏好
+      </div>
+    </nav>
+
+    <!-- User -->
+    <div class="p-3 border-t border-gray-100 flex-shrink-0">
+      <div class="flex items-center gap-3 px-2 py-2 rounded-xl hover:bg-gray-50 cursor-pointer">
+        <div class="w-7 h-7 rounded-full flex-shrink-0 flex items-center justify-center text-white text-[11px] font-bold"
+          style="background:linear-gradient(135deg,#818CF8,#5B5FE5)">刘</div>
+        <div class="min-w-0">
+          <p class="text-[12px] font-semibold text-gray-900 truncate">刘 洋</p>
+          <p class="text-[11px] text-gray-400 truncate">营销专员</p>
+        </div>
+        <svg class="w-3.5 h-3.5 text-gray-300 flex-shrink-0 ml-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l4-4 4 4m0 6l-4 4-4-4"/>
+        </svg>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ─── MAIN AREA ─── -->
+  <main class="flex-1 flex flex-col overflow-hidden min-w-0">
+
+    <!-- Top header bar -->
+    <header class="h-[56px] bg-white border-b border-gray-100 flex items-center px-6 gap-4 flex-shrink-0">
+      <div class="flex items-center gap-1.5 text-[13px] text-gray-400">
+        <span>监控</span>
+        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+        </svg>
+        <span class="text-gray-900 font-semibold">热搜预警</span>
+      </div>
+
+      <div class="ml-auto flex items-center gap-2.5">
+        <div class="flex items-center gap-1.5 text-[11px] text-gray-400">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 dot-pulse inline-block"></span>
+          实时监控中 · 最后更新 10:47
+        </div>
+        <button class="text-[12px] font-medium text-gray-500 hover:text-gray-700 bg-gray-50 hover:bg-gray-100 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors border border-gray-200">
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+          </svg>
+          刷新
+        </button>
+        <button class="text-[12px] font-semibold text-white px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors" style="background:#5B5FE5">
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+          </svg>
+          导出报告
+        </button>
+      </div>
+    </header>
+
+    <!-- Scrollable content -->
+    <div class="flex-1 overflow-y-auto p-5 space-y-4">
+
+      <!-- ── STATS CARDS ── -->
+      <div class="grid grid-cols-4 gap-3">
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
+          <div class="flex items-center justify-between mb-2.5">
+            <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">今日预警</span>
+            <div class="w-7 h-7 rounded-lg bg-indigo-50 flex items-center justify-center">
+              <svg class="w-3.5 h-3.5 text-indigo-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              </svg>
+            </div>
+          </div>
+          <div class="text-3xl font-bold text-gray-900 tracking-tight">24</div>
+          <div class="text-[11px] text-gray-400 mt-1">较昨日 <span class="text-red-500 font-semibold">↑ 6</span></div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
+          <div class="flex items-center justify-between mb-2.5">
+            <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">高风险</span>
+            <div class="w-7 h-7 rounded-lg bg-red-50 flex items-center justify-center">
+              <svg class="w-3.5 h-3.5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+              </svg>
+            </div>
+          </div>
+          <div class="text-3xl font-bold text-red-500 tracking-tight">5</div>
+          <div class="text-[11px] text-gray-400 mt-1">需立即处置</div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
+          <div class="flex items-center justify-between mb-2.5">
+            <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">待处理</span>
+            <div class="w-7 h-7 rounded-lg bg-amber-50 flex items-center justify-center">
+              <svg class="w-3.5 h-3.5 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              </svg>
+            </div>
+          </div>
+          <div class="text-3xl font-bold text-amber-500 tracking-tight">7</div>
+          <div class="text-[11px] text-gray-400 mt-1">等待响应</div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
+          <div class="flex items-center justify-between mb-2.5">
+            <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">已处理</span>
+            <div class="w-7 h-7 rounded-lg bg-emerald-50 flex items-center justify-center">
+              <svg class="w-3.5 h-3.5 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              </svg>
+            </div>
+          </div>
+          <div class="text-3xl font-bold text-emerald-500 tracking-tight">12</div>
+          <div class="text-[11px] text-gray-400 mt-1">今日已关闭</div>
+        </div>
+      </div>
+
+      <!-- ── CHARTS ROW ── -->
+      <div class="grid grid-cols-3 gap-3">
+        <!-- Trend chart -->
+        <div class="col-span-2 bg-white rounded-xl border border-gray-100 shadow-sm p-5">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h3 class="text-[13px] font-semibold text-gray-900">7 日预警趋势</h3>
+              <p class="text-[11px] text-gray-400 mt-0.5">按风险等级分类统计</p>
+            </div>
+            <div class="flex items-center gap-4 text-[11px] text-gray-400">
+              <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-red-400 inline-block"></span>高风险</span>
+              <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>中风险</span>
+              <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>低风险</span>
+            </div>
+          </div>
+          <canvas id="trendChart" height="88"></canvas>
+        </div>
+
+        <!-- Platform donut -->
+        <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-5">
+          <h3 class="text-[13px] font-semibold text-gray-900 mb-0.5">平台分布</h3>
+          <p class="text-[11px] text-gray-400 mb-3">今日预警来源</p>
+          <div class="flex justify-center">
+            <canvas id="platformChart" style="max-height:150px;max-width:150px"></canvas>
+          </div>
+          <div class="mt-4 space-y-2">
+            <div class="flex items-center justify-between text-[12px]">
+              <span class="flex items-center gap-2 text-gray-500"><span class="w-2 h-2 rounded-full bg-rose-400 inline-block"></span>微博</span>
+              <span class="font-semibold text-gray-700">11 条</span>
+            </div>
+            <div class="flex items-center justify-between text-[12px]">
+              <span class="flex items-center gap-2 text-gray-500"><span class="w-2 h-2 rounded-full bg-blue-400 inline-block"></span>百度</span>
+              <span class="font-semibold text-gray-700">7 条</span>
+            </div>
+            <div class="flex items-center justify-between text-[12px]">
+              <span class="flex items-center gap-2 text-gray-500"><span class="w-2 h-2 rounded-full bg-violet-400 inline-block"></span>抖音</span>
+              <span class="font-semibold text-gray-700">6 条</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── ALERT LIST ── -->
+      <div class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+
+        <!-- List header: filters + search -->
+        <div class="px-5 py-3 border-b border-gray-100 flex items-center justify-between gap-3 flex-wrap">
+          <div id="filterTabs" class="flex items-center gap-1 flex-wrap">
+            <button class="ftab active" data-filter="ALL" onclick="setFilter(this,'ALL')">全部</button>
+            <button class="ftab" data-filter="HIGH" onclick="setFilter(this,'HIGH')">高风险 <span class="text-red-500 font-bold ml-0.5">5</span></button>
+            <button class="ftab" data-filter="MEDIUM" onclick="setFilter(this,'MEDIUM')">中风险 <span class="text-amber-500 font-bold ml-0.5">5</span></button>
+            <button class="ftab" data-filter="LOW" onclick="setFilter(this,'LOW')">低风险 <span class="text-emerald-500 font-bold ml-0.5">2</span></button>
+            <button class="ftab" data-filter="PENDING" onclick="setFilter(this,'PENDING')">待处理</button>
+            <button class="ftab" data-filter="RESOLVED" onclick="setFilter(this,'RESOLVED')">已处理</button>
+          </div>
+          <div class="relative flex-shrink-0">
+            <input id="searchInput" type="text" placeholder="搜索话题或品牌…" oninput="renderList()"
+              class="text-[12px] bg-gray-50 border border-gray-200 rounded-lg pl-7 pr-3 py-1.5 w-44 focus:outline-none focus:border-indigo-300 focus:ring-1 focus:ring-indigo-100 placeholder-gray-300">
+            <svg class="w-3.5 h-3.5 text-gray-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Table column headers -->
+        <div class="px-5 py-2 bg-gray-50/60 border-b border-gray-100 grid items-center"
+          style="grid-template-columns:2fr 1fr 72px 60px 80px 90px 60px 88px;gap:12px;">
+          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">话题</span>
+          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">品牌</span>
+          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">平台</span>
+          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">排名</span>
+          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">风险</span>
+          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">状态</span>
+          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">时间</span>
+          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest text-right">操作</span>
+        </div>
+
+        <!-- Rows -->
+        <div id="alertListBody"></div>
+
+        <!-- Footer -->
+        <div class="px-5 py-3 border-t border-gray-50 flex items-center justify-between">
+          <span class="text-[11px] text-gray-400">共 <span id="totalCount" class="font-semibold text-gray-700">—</span> 条</span>
+          <div class="flex items-center gap-0.5">
+            <button class="text-[11px] text-gray-400 hover:text-gray-600 px-2 py-1 rounded hover:bg-gray-50">上一页</button>
+            <button class="text-[11px] font-semibold text-white px-2 py-1 rounded" style="background:#5B5FE5">1</button>
+            <button class="text-[11px] text-gray-400 hover:text-gray-600 px-2 py-1 rounded hover:bg-gray-50">2</button>
+            <button class="text-[11px] text-gray-400 hover:text-gray-600 px-2 py-1 rounded hover:bg-gray-50">下一页</button>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /scroll -->
+  </main><!-- /main -->
+
+  <!-- ─── DETAIL PANEL (right overlay) ─── -->
+  <aside id="detailPanel" class="fixed right-0 top-0 h-full w-[380px] bg-white border-l border-gray-100 shadow-2xl z-40 flex flex-col overflow-hidden">
+    <div class="h-[56px] flex items-center justify-between px-5 border-b border-gray-100 flex-shrink-0">
+      <span class="text-[13px] font-semibold text-gray-900">预警详情</span>
+      <button onclick="closeDetail()" class="w-7 h-7 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-400 hover:text-gray-600 transition-colors">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <div id="detailBody" class="flex-1 overflow-y-auto p-5 space-y-4 text-[13px]"></div>
+  </aside>
+
+</div><!-- /layout -->
+
+<!-- ═══════════════════════════════════════════
+     TRANSFER MODAL
+════════════════════════════════════════════ -->
+<div id="transferModal" class="fixed inset-0 bg-black/25 backdrop-blur-[2px] z-50 items-center justify-center">
+  <div class="bg-white rounded-2xl shadow-2xl w-[420px] mx-4 p-6 relative">
+    <div class="flex items-start justify-between mb-5">
+      <div>
+        <h3 class="text-[15px] font-semibold text-gray-900">转派给品牌部</h3>
+        <p class="text-[12px] text-gray-400 mt-0.5">选择负责人并填写处置背景</p>
+      </div>
+      <button onclick="closeTransferModal()" class="text-gray-300 hover:text-gray-500 mt-0.5">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Alert preview -->
+    <div id="transferAlertPreview" class="bg-gray-50 rounded-xl p-3 mb-4 text-[12px] text-gray-600 leading-snug border border-gray-100"></div>
+
+    <!-- Assignees -->
+    <p class="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-2">接收人</p>
+    <div class="space-y-2 mb-4">
+      <div class="assignee-opt" onclick="selectAssignee(this)">
+        <div class="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center text-white text-[11px] font-bold"
+          style="background:linear-gradient(135deg,#F472B6,#EC4899)">陈</div>
+        <div>
+          <p class="text-[13px] font-semibold text-gray-900">陈晓燕</p>
+          <p class="text-[11px] text-gray-400">品牌部 · 危机公关负责人</p>
+        </div>
+        <div class="ml-auto w-4 h-4 rounded-full border-2 border-gray-300 flex items-center justify-center check-circle flex-shrink-0"></div>
+      </div>
+      <div class="assignee-opt" onclick="selectAssignee(this)">
+        <div class="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center text-white text-[11px] font-bold"
+          style="background:linear-gradient(135deg,#60A5FA,#3B82F6)">王</div>
+        <div>
+          <p class="text-[13px] font-semibold text-gray-900">王明哲</p>
+          <p class="text-[11px] text-gray-400">品牌部 · 舆情分析师</p>
+        </div>
+        <div class="ml-auto w-4 h-4 rounded-full border-2 border-gray-300 flex items-center justify-center check-circle flex-shrink-0"></div>
+      </div>
+      <div class="assignee-opt" onclick="selectAssignee(this)">
+        <div class="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center text-white text-[11px] font-bold"
+          style="background:linear-gradient(135deg,#FBBF24,#F59E0B)">张</div>
+        <div>
+          <p class="text-[13px] font-semibold text-gray-900">张伟国</p>
+          <p class="text-[11px] text-gray-400">品牌部 · 品牌总监</p>
+        </div>
+        <div class="ml-auto w-4 h-4 rounded-full border-2 border-gray-300 flex items-center justify-center check-circle flex-shrink-0"></div>
+      </div>
+    </div>
+
+    <!-- Note -->
+    <p class="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-2">转派说明</p>
+    <textarea id="transferNote" rows="3" placeholder="请简要说明需要品牌部跟进的要点、优先级或背景信息…"
+      class="w-full text-[12px] bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 mb-4 focus:outline-none focus:border-indigo-300 focus:ring-1 focus:ring-indigo-100 resize-none placeholder-gray-300 leading-relaxed"></textarea>
+
+    <div class="flex gap-2.5">
+      <button onclick="closeTransferModal()" class="flex-1 text-[13px] font-medium text-gray-500 bg-gray-100 hover:bg-gray-200 py-2.5 rounded-xl transition-colors">取消</button>
+      <button onclick="confirmTransfer()" class="flex-1 text-[13px] font-semibold text-white py-2.5 rounded-xl transition-colors" style="background:#5B5FE5">
+        确认转派
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
+     SNACK NOTIFICATION
+════════════════════════════════════════════ -->
+<div id="snack" class="snack fixed bottom-6 left-1/2 -translate-x-1/2 z-[70] text-[12px] font-medium px-4 py-2.5 rounded-xl border shadow-lg pointer-events-none">
+  消息
+</div>
+
+<!-- ═══════════════════════════════════════════
+     JAVASCRIPT
+════════════════════════════════════════════ -->
+<script>
+// ─── Mock Data ───────────────────────────────────────────────────
+const ALERTS = [
+  {
+    id:'ALT-001', topic:'#瑞幸咖啡新品疑似过期原料#',
+    platform:'WEIBO', rank:3, brand:'瑞幸咖啡',
+    risk:'HIGH', score:94.2, sentiment:'NEGATIVE',
+    time:'09:23', status:'PENDING',
+    keywords:['瑞幸','食品安全','过期原料'],
+    desc:'微博热搜第 3 位，多位消费者反映"生椰拿铁"新品有异味。@美食测评博主 发布检测视频已获 12 万转发，话题热度仍在攀升，需立即启动危机预案。'
+  },
+  {
+    id:'ALT-002', topic:'#蕉内代言人疑似出轨事件#',
+    platform:'WEIBO', rank:7, brand:'蕉内',
+    risk:'HIGH', score:88.7, sentiment:'NEGATIVE',
+    time:'10:05', status:'IN_PROGRESS',
+    keywords:['蕉内','代言人','品牌危机'],
+    desc:'品牌代言人爆出私生活争议，大量网友在品牌官微评论区要求解约，舆论压力持续升温，已由陈晓燕接手处理。'
+  },
+  {
+    id:'ALT-003', topic:'#喜茶新品定价45元引消费者吐槽#',
+    platform:'WEIBO', rank:12, brand:'喜茶',
+    risk:'MEDIUM', score:62.4, sentiment:'NEGATIVE',
+    time:'08:41', status:'PENDING',
+    keywords:['喜茶','定价','消费降级'],
+    desc:'限定新品定价 45 元，评论区出现"消费降级""割韭菜"等负面词汇，但整体情绪尚可控，热度排名处于中段。'
+  },
+  {
+    id:'ALT-004', topic:'#某护肤品牌虚假宣传被市监局处罚#',
+    platform:'BAIDU', rank:5, brand:'某护肤品牌',
+    risk:'HIGH', score:91.0, sentiment:'NEGATIVE',
+    time:'07:58', status:'PENDING',
+    keywords:['护肤品','虚假宣传','处罚'],
+    desc:'市监局公告对该品牌开出 150 万元罚单，百度热搜持续排名 #5，多家财经媒体跟进报道，有向微博扩散的趋势。'
+  },
+  {
+    id:'ALT-005', topic:'#问界M9辅助驾驶追尾视频流传#',
+    platform:'WEIBO', rank:18, brand:'问界',
+    risk:'MEDIUM', score:71.8, sentiment:'NEGATIVE',
+    time:'11:30', status:'IN_PROGRESS',
+    keywords:['问界','智驾','安全事故'],
+    desc:'疑似问界 M9 辅助驾驶追尾的短视频在抖音流传后转至微博。官方暂未回应，多家汽车媒体正在核实中，王明哲已接手跟踪。'
+  },
+  {
+    id:'ALT-006', topic:'#三只松鼠网红零食检出违禁成分#',
+    platform:'DOUYIN', rank:9, brand:'三只松鼠',
+    risk:'HIGH', score:89.1, sentiment:'NEGATIVE',
+    time:'06:15', status:'RESOLVED',
+    keywords:['三只松鼠','食品安全','成分检测'],
+    desc:'抖音博主自检视频获 350 万播放，声称检出可疑添加剂。品牌已发布官方声明并提供第三方检测报告，热度趋于下降，本次预警已处置完成。'
+  },
+  {
+    id:'ALT-007', topic:'#安踏赞助赛事冠名权争议#',
+    platform:'WEIBO', rank:22, brand:'安踏',
+    risk:'MEDIUM', score:55.3, sentiment:'NEUTRAL',
+    time:'10:52', status:'PENDING',
+    keywords:['安踏','赛事赞助','冠名'],
+    desc:'某顶级篮球赛事宣布更换冠名赞助商，部分安踏粉丝表示遗憾，竞品趁机在评论区营销，情绪以中性为主，整体可控。'
+  },
+  {
+    id:'ALT-008', topic:'#花西子联名款899元被指割粉丝#',
+    platform:'DOUYIN', rank:31, brand:'花西子',
+    risk:'MEDIUM', score:58.6, sentiment:'NEGATIVE',
+    time:'09:44', status:'IGNORED',
+    keywords:['花西子','联名定价','粉丝反弹'],
+    desc:'联名限定礼盒定价 899 元引发忠实粉丝不满，但整体销售数据表现正常。已综合评估后标记忽略，持续关注后续走势。'
+  },
+  {
+    id:'ALT-009', topic:'#元气森林气泡水生产日期疑似造假#',
+    platform:'BAIDU', rank:14, brand:'元气森林',
+    risk:'HIGH', score:86.5, sentiment:'NEGATIVE',
+    time:'08:02', status:'PENDING',
+    keywords:['元气森林','生产日期','食品安全'],
+    desc:'多名消费者在贴吧发帖称购买的气泡水标注日期与实际不符，话题被百度热搜收录，正在持续扩散，建议尽快核查供应链。'
+  },
+  {
+    id:'ALT-010', topic:'#完美日记新品色号疑似撞色国际大牌#',
+    platform:'DOUYIN', rank:45, brand:'完美日记',
+    risk:'LOW', score:28.4, sentiment:'NEUTRAL',
+    time:'11:07', status:'PENDING',
+    keywords:['完美日记','撞色','竞品对比'],
+    desc:'部分美妆博主指出新品色号与某国际品牌相似，讨论较为理性，以色彩测评为主，负面情绪占比较低，暂不需要主动介入。'
+  },
+  {
+    id:'ALT-011', topic:'#FILA运动鞋近期投诉量明显上升#',
+    platform:'WEIBO', rank:37, brand:'FILA',
+    risk:'LOW', score:35.7, sentiment:'NEGATIVE',
+    time:'07:30', status:'RESOLVED',
+    keywords:['FILA','质量投诉','售后服务'],
+    desc:'黑猫投诉平台 FILA 相关投诉量本月环比增加 18%，被科技媒体报道，话题热度较低，主要在专业媒体圈流传。已联系客服部门跟进，标记处理完成。'
+  },
+  {
+    id:'ALT-012', topic:'#泡泡玛特盲盒抽中率被质疑#',
+    platform:'WEIBO', rank:28, brand:'泡泡玛特',
+    risk:'MEDIUM', score:66.1, sentiment:'NEGATIVE',
+    time:'09:11', status:'PENDING',
+    keywords:['泡泡玛特','盲盒','抽中率'],
+    desc:'多位玩家发布视频质疑某系列隐藏款实际中奖率远低于标注数据，话题在玩家社群快速扩散，需关注是否有媒体跟进报道。'
+  },
+];
+
+// ─── State ───────────────────────────────────────────────────────
+let activeFilter = 'ALL';
+let selectedId   = null;
+let transferId   = null;
+let selectedAssigneeEl = null;
+
+// ─── Helpers ─────────────────────────────────────────────────────
+const RISK_LABEL   = { HIGH:'高风险', MEDIUM:'中风险', LOW:'低风险' };
+const STATUS_LABEL = { PENDING:'待处理', IN_PROGRESS:'处理中', RESOLVED:'已处理', IGNORED:'已忽略' };
+const PLAT_LABEL   = { WEIBO:'微博', BAIDU:'百度', DOUYIN:'抖音' };
+const PLAT_CLS     = {
+  WEIBO:  'bg-rose-50 text-rose-500',
+  BAIDU:  'bg-blue-50 text-blue-500',
+  DOUYIN: 'bg-violet-50 text-violet-500'
+};
+
+function addMins(t, m) {
+  const [h,mi] = t.split(':').map(Number);
+  const tot = h*60+mi+m;
+  return `${String(Math.floor(tot/60)).padStart(2,'0')}:${String(tot%60).padStart(2,'0')}`;
+}
+
+// ─── Filter & Render List ─────────────────────────────────────────
+function setFilter(btn, f) {
+  activeFilter = f;
+  document.querySelectorAll('.ftab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderList();
+}
+
+function renderList() {
+  const q = (document.getElementById('searchInput').value || '').toLowerCase();
+  let data = ALERTS.filter(a => {
+    if (activeFilter === 'HIGH')     return a.risk === 'HIGH';
+    if (activeFilter === 'MEDIUM')   return a.risk === 'MEDIUM';
+    if (activeFilter === 'LOW')      return a.risk === 'LOW';
+    if (activeFilter === 'PENDING')  return a.status === 'PENDING';
+    if (activeFilter === 'RESOLVED') return a.status === 'RESOLVED';
+    return true;
+  }).filter(a => !q || a.topic.toLowerCase().includes(q) || a.brand.toLowerCase().includes(q));
+
+  document.getElementById('totalCount').textContent = data.length;
+
+  const cols = '2fr 1fr 72px 60px 80px 90px 60px 88px';
+  document.getElementById('alertListBody').innerHTML = data.map(a => `
+    <div class="alert-row px-5 py-3.5 grid items-center ${selectedId===a.id?'is-selected':''}"
+      style="grid-template-columns:${cols};gap:12px"
+      onclick="selectAlert('${a.id}')">
+
+      <!-- Topic -->
+      <div class="flex items-start gap-2.5 min-w-0">
+        <span class="w-1.5 h-1.5 rounded-full mt-1.5 flex-shrink-0 dot-${a.risk}"></span>
+        <div class="min-w-0">
+          <p class="text-[13px] font-medium text-gray-900 truncate leading-snug">${a.topic}</p>
+          <p class="text-[11px] text-gray-400 truncate mt-0.5">${a.desc.substring(0,42)}…</p>
+        </div>
+      </div>
+
+      <!-- Brand -->
+      <div class="min-w-0">
+        <span class="inline-block text-[11px] font-medium text-gray-600 bg-gray-100 px-2 py-0.5 rounded-md truncate max-w-full">${a.brand}</span>
+      </div>
+
+      <!-- Platform -->
+      <div>
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded-md ${PLAT_CLS[a.platform]}">${PLAT_LABEL[a.platform]}</span>
+      </div>
+
+      <!-- Rank -->
+      <div>
+        <span class="text-[13px] font-bold ${a.rank<=10?'text-red-500':a.rank<=20?'text-amber-500':'text-gray-400'}">
+          ${a.rank<=10?'🔥':''} #${a.rank}
+        </span>
+      </div>
+
+      <!-- Risk badge -->
+      <div>
+        <span class="text-[11px] font-bold px-2 py-0.5 rounded-md badge-${a.risk}">${RISK_LABEL[a.risk]}</span>
+      </div>
+
+      <!-- Status badge -->
+      <div>
+        <span class="text-[11px] font-medium px-2 py-0.5 rounded-md status-${a.status}">${STATUS_LABEL[a.status]}</span>
+      </div>
+
+      <!-- Time -->
+      <div>
+        <span class="text-[12px] text-gray-400">${a.time}</span>
+      </div>
+
+      <!-- Actions -->
+      <div class="flex items-center justify-end gap-1" onclick="event.stopPropagation()">
+        ${(a.status==='PENDING'||a.status==='IN_PROGRESS') ? `
+          <button onclick="openTransferModal('${a.id}')"
+            class="text-[11px] font-semibold text-indigo-500 hover:text-indigo-700 hover:bg-indigo-50 px-2 py-1 rounded-lg transition-colors">转派</button>
+          <button onclick="ignoreAlert('${a.id}')"
+            class="text-[11px] font-medium text-gray-400 hover:text-gray-600 hover:bg-gray-50 px-2 py-1 rounded-lg transition-colors">忽略</button>
+        ` : `<span class="text-[11px] text-gray-300">—</span>`}
+      </div>
+    </div>
+  `).join('') || `<div class="py-12 text-center text-[13px] text-gray-400">暂无符合条件的预警</div>`;
+}
+
+// ─── Detail Panel ─────────────────────────────────────────────────
+function selectAlert(id) {
+  selectedId = id;
+  renderList();
+  const a = ALERTS.find(x => x.id === id);
+  if (!a) return;
+  document.getElementById('detailPanel').classList.add('open');
+
+  const sentMap = { NEGATIVE:'<span class="text-red-500 font-semibold">负面</span>', NEUTRAL:'<span class="text-gray-500">中性</span>', POSITIVE:'<span class="text-emerald-500 font-semibold">正面</span>' };
+
+  const timeline = [];
+  timeline.push({ t: a.time,              text:'系统检测到话题', dot:'bg-gray-300' });
+  if (a.risk === 'HIGH')
+    timeline.push({ t: addMins(a.time,2),  text:'高风险通知已推送', dot:'bg-red-400' });
+  if (a.status !== 'PENDING')
+    timeline.push({ t: addMins(a.time,8),  text:a.status==='IN_PROGRESS'?'已接手，处置进行中':'标记已处理', dot: a.status==='RESOLVED'?'bg-emerald-400':'bg-indigo-400' });
+
+  document.getElementById('detailBody').innerHTML = `
+    <!-- Header -->
+    <div>
+      <div class="flex items-start justify-between gap-2 mb-2">
+        <h4 class="font-semibold text-gray-900 leading-snug text-[14px]">${a.topic}</h4>
+        <span class="flex-shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-md badge-${a.risk}">${RISK_LABEL[a.risk]}</span>
+      </div>
+      <p class="text-[12px] text-gray-500 leading-relaxed">${a.desc}</p>
+    </div>
+
+    <!-- Metrics grid -->
+    <div class="grid grid-cols-2 gap-2">
+      <div class="bg-gray-50 rounded-xl p-3 border border-gray-100">
+        <p class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider mb-1.5">热搜排名</p>
+        <p class="text-2xl font-bold text-gray-900 tracking-tight">#${a.rank}</p>
+        <p class="text-[10px] text-gray-400 mt-0.5">${PLAT_LABEL[a.platform]}</p>
+      </div>
+      <div class="bg-gray-50 rounded-xl p-3 border border-gray-100">
+        <p class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider mb-1.5">风险评分</p>
+        <p class="text-2xl font-bold tracking-tight ${a.risk==='HIGH'?'text-red-500':a.risk==='MEDIUM'?'text-amber-500':'text-emerald-500'}">${a.score}</p>
+        <p class="text-[10px] text-gray-400 mt-0.5">满分 100</p>
+      </div>
+      <div class="bg-gray-50 rounded-xl p-3 border border-gray-100">
+        <p class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider mb-1.5">情感倾向</p>
+        <p class="text-[13px] font-semibold mt-1">${sentMap[a.sentiment]}</p>
+      </div>
+      <div class="bg-gray-50 rounded-xl p-3 border border-gray-100">
+        <p class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider mb-1.5">当前状态</p>
+        <span class="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md mt-1 status-${a.status}">${STATUS_LABEL[a.status]}</span>
+      </div>
+    </div>
+
+    <!-- Keywords -->
+    <div>
+      <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2">命中关键词</p>
+      <div class="flex flex-wrap gap-1.5">
+        ${a.keywords.map(k=>`<span class="text-[11px] font-medium bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded-md">${k}</span>`).join('')}
+      </div>
+    </div>
+
+    <!-- Timeline -->
+    <div>
+      <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2.5">处置时间线</p>
+      <div class="space-y-3">
+        ${timeline.map((item,i)=>`
+          <div class="flex items-start gap-3">
+            <div class="flex flex-col items-center flex-shrink-0">
+              <div class="w-2 h-2 rounded-full ${item.dot} mt-0.5"></div>
+              ${i<timeline.length-1?'<div class="w-px flex-1 bg-gray-100 mt-1 min-h-[16px]"></div>':''}
+            </div>
+            <div class="-mt-0.5">
+              <p class="text-[12px] font-medium text-gray-700">${item.text}</p>
+              <p class="text-[11px] text-gray-400">${item.t}</p>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <!-- Action buttons -->
+    ${(a.status==='PENDING'||a.status==='IN_PROGRESS') ? `
+      <div class="flex gap-2 pt-1 pb-2">
+        <button onclick="openTransferModal('${a.id}')"
+          class="flex-1 text-[12px] font-semibold text-white py-2.5 rounded-xl transition-colors" style="background:#5B5FE5">
+          转派给品牌部
+        </button>
+        <button onclick="resolveAlert('${a.id}')"
+          class="flex-1 text-[12px] font-semibold text-emerald-600 bg-emerald-50 hover:bg-emerald-100 py-2.5 rounded-xl transition-colors">
+          标记已处理
+        </button>
+      </div>
+    ` : ''}
+  `;
+}
+
+function closeDetail() {
+  document.getElementById('detailPanel').classList.remove('open');
+  selectedId = null;
+  renderList();
+}
+
+// ─── Alert Actions ────────────────────────────────────────────────
+function ignoreAlert(id) {
+  const a = ALERTS.find(x=>x.id===id);
+  if (a) { a.status='IGNORED'; renderList(); if(selectedId===id) selectAlert(id); }
+  showSnack('已忽略该条预警');
+}
+
+function resolveAlert(id) {
+  const a = ALERTS.find(x=>x.id===id);
+  if (a) { a.status='RESOLVED'; renderList(); selectAlert(id); }
+  showSnack('已标记为处理完成 ✓','success');
+}
+
+// ─── Transfer Modal ───────────────────────────────────────────────
+function openTransferModal(id) {
+  transferId = id;
+  selectedAssigneeEl = null;
+  document.querySelectorAll('.assignee-opt').forEach(el=>{
+    el.classList.remove('chosen');
+    el.querySelector('.check-circle').innerHTML='';
+    el.querySelector('.check-circle').classList.remove('bg-indigo-500','border-indigo-500');
+  });
+  document.getElementById('transferNote').value='';
+  const a = ALERTS.find(x=>x.id===id);
+  document.getElementById('transferAlertPreview').innerHTML = a
+    ? `<span class="font-semibold text-gray-800">${a.topic}</span><br/><span class="text-gray-400">${PLAT_LABEL[a.platform]} · 热搜 #${a.rank} · ${RISK_LABEL[a.risk]}</span>`
+    : '';
+  document.getElementById('transferModal').classList.add('open');
+}
+
+function closeTransferModal() {
+  document.getElementById('transferModal').classList.remove('open');
+  transferId = null;
+}
+
+function selectAssignee(el) {
+  document.querySelectorAll('.assignee-opt').forEach(o=>{
+    o.classList.remove('chosen');
+    o.querySelector('.check-circle').innerHTML='';
+    o.querySelector('.check-circle').style.borderColor='';
+    o.querySelector('.check-circle').style.background='';
+  });
+  el.classList.add('chosen');
+  el.querySelector('.check-circle').style.background='#5B5FE5';
+  el.querySelector('.check-circle').style.borderColor='#5B5FE5';
+  el.querySelector('.check-circle').innerHTML='<svg class="w-2.5 h-2.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>';
+  selectedAssigneeEl = el;
+}
+
+function confirmTransfer() {
+  if (!selectedAssigneeEl) { showSnack('请先选择接收人','error'); return; }
+  const name = selectedAssigneeEl.querySelectorAll('p')[0].textContent;
+  const a = ALERTS.find(x=>x.id===transferId);
+  if (a) { a.status='IN_PROGRESS'; renderList(); if(selectedId===transferId) selectAlert(transferId); }
+  closeTransferModal();
+  showSnack(`已转派给 ${name}，对方将收到通知 ✓`, 'success');
+}
+
+// ─── Snack notification ───────────────────────────────────────────
+function showSnack(msg, type='info') {
+  const el = document.getElementById('snack');
+  const cls = {
+    success:'bg-emerald-50 border-emerald-200 text-emerald-700',
+    error:  'bg-red-50 border-red-200 text-red-600',
+    info:   'bg-indigo-50 border-indigo-200 text-indigo-600'
+  };
+  el.className = `snack show fixed bottom-6 left-1/2 -translate-x-1/2 z-[70] text-[12px] font-medium px-4 py-2.5 rounded-xl border shadow-lg ${cls[type]}`;
+  el.textContent = msg;
+  setTimeout(()=>{ el.classList.remove('show'); }, 2500);
+}
+
+// ─── Charts ───────────────────────────────────────────────────────
+function initCharts() {
+  // Trend
+  new Chart(document.getElementById('trendChart'), {
+    type:'line',
+    data:{
+      labels:['5/15','5/16','5/17','5/18','5/19','5/20','今天'],
+      datasets:[
+        { label:'高风险', data:[3,5,2,7,4,3,5], borderColor:'#F87171', backgroundColor:'rgba(248,113,113,0.07)', tension:.4, fill:true, pointRadius:3, pointBackgroundColor:'#F87171', borderWidth:2 },
+        { label:'中风险', data:[8,6,10,9,7,8,5], borderColor:'#FBBF24', backgroundColor:'rgba(251,191,36,0.06)',  tension:.4, fill:true, pointRadius:3, pointBackgroundColor:'#FBBF24', borderWidth:2 },
+        { label:'低风险', data:[5,4,6,5,8,5,2],  borderColor:'#34D399', backgroundColor:'rgba(52,211,153,0.06)',  tension:.4, fill:true, pointRadius:3, pointBackgroundColor:'#34D399', borderWidth:2 },
+      ]
+    },
+    options:{
+      responsive:true,
+      plugins:{ legend:{display:false}, tooltip:{bodyFont:{family:'Inter',size:12}} },
+      scales:{
+        x:{ grid:{display:false}, ticks:{font:{size:11,family:'Inter'}, color:'#9CA3AF'} },
+        y:{ grid:{color:'#F3F4F6'}, ticks:{font:{size:11,family:'Inter'}, color:'#9CA3AF'}, beginAtZero:true }
+      },
+      interaction:{ mode:'index', intersect:false }
+    }
+  });
+
+  // Platform donut
+  new Chart(document.getElementById('platformChart'), {
+    type:'doughnut',
+    data:{
+      labels:['微博','百度','抖音'],
+      datasets:[{ data:[11,7,6], backgroundColor:['#FB7185','#60A5FA','#A78BFA'], borderWidth:0, hoverOffset:5 }]
+    },
+    options:{
+      responsive:true, cutout:'74%',
+      plugins:{ legend:{display:false}, tooltip:{bodyFont:{family:'Inter',size:12}} }
+    }
+  });
+}
+
+// ─── Init ─────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', ()=>{
+  renderList();
+  initCharts();
+  // Show high-risk toast after brief delay
+  setTimeout(()=> document.getElementById('riskToast').classList.add('show'), 900);
+});
+</script>
+</body>
+</html>
